@@ -12,6 +12,13 @@
 #                                (cvframes.h); main() includes gbkernel.h
 #                                and handoff.h for cvf_start(); and
 #                                cvdiag.h, where it got to in the trace
+#   cvframes_serve2(nes)         after cvframes_use, for every new frame
+#                                plugin: core 1's bus loop is cvfserve.S,
+#                                which acts on two samples of the pins that
+#                                agree (the old loop is still the default)
+#   cvframes_controller2(game)   after cvframes_serve2: the kernel reads
+#                                controller 2 as well (gbkernel.asm built
+#                                with CONTROLLER2), and cvf_input2() has it
 #   cvpsram_use(nes)             the PSRAM (cvpsram.h)
 #   (before pico_sdk_import.cmake: include(.../sdk/cvpad_tinyusb.cmake), for
 #   cvpad_use's USB host from sdk/tinyusb, TinyUSB 0.21.0, whose tuh_task()
@@ -35,9 +42,15 @@
 #                                the plugin also needs cvkernel_use (the
 #                                canvas) and the KEYBOARD and CARD features
 #   cvcart_plugin(nesinfo ID parrotcart.nesinfo NAME "NES Info" VERSION 1.0.0
-#                 [BY "Parrot Cart"] [HOME /NES] [OPENS .nes ...] [USES usb-host ...]
+#                 [BY "Parrot Cart"] [HOME /NES] [OPENS .nes ...] [USES usb-host standalone ...]
 #                 [ICON icon.txt] [FILE_ICON icon.txt] [FILE NESINFO.CVP] [HEAP]
 #                 [README README.md])
+#
+# USES: what the plugin uses (usb-host, usb-device, psram; cvcart_features
+# adds these), and standalone: the plugin opens files (OPENS) but can also
+# start with none, an empty page or a demo of its own. The menu lists it
+# with the plugins that open no files, which always start on their own.
+# Without it, a plugin with OPENS starts only with one of its files.
 #
 # README: the plugin's README, which its details page on the cart shows a
 # page at a time. Write ordinary Markdown: cvreadme.py turns it into the
@@ -98,6 +111,7 @@ function(cvkernel_generate)
 endfunction()
 
 # the Game Boy kernel, the handoff and the pin order, once a build directory
+# (and the kernel that reads controller 2 too, in cvframes/controller2)
 function(cvframes_generate)
     get_property(done DIRECTORY PROPERTY CVFRAMES_GEN)
     if (done)
@@ -117,6 +131,16 @@ function(cvframes_generate)
         OUTPUT ${GEN}/gbkernel.h
         COMMAND python3 ${CVSDK_REVC}/sdplayer/bin2c.py ${GEN}/gbkernel.bin gbkernel_bin ${GEN}/gbkernel.h
         DEPENDS ${GEN}/gbkernel.bin ${CVSDK_REVC}/sdplayer/bin2c.py)
+    file(MAKE_DIRECTORY ${GEN}/controller2)
+    add_custom_command(
+        OUTPUT ${GEN}/controller2/gbkernel.bin
+        COMMAND sjasmplus --nologo -DCONTROLLER2 ${GBK}
+        WORKING_DIRECTORY ${GEN}/controller2
+        DEPENDS ${GBK})
+    add_custom_command(
+        OUTPUT ${GEN}/controller2/gbkernel.h
+        COMMAND python3 ${CVSDK_REVC}/sdplayer/bin2c.py ${GEN}/controller2/gbkernel.bin gbkernel_bin ${GEN}/controller2/gbkernel.h
+        DEPENDS ${GEN}/controller2/gbkernel.bin ${CVSDK_REVC}/sdplayer/bin2c.py)
     add_custom_command(
         OUTPUT ${GEN}/handoff.bin
         COMMAND sjasmplus --nologo ${HO}
@@ -140,6 +164,31 @@ function(cvframes_use TARGET)
     target_link_libraries(${TARGET} pico_stdlib pico_multicore hardware_watchdog hardware_exception)
     # panic(): its message and caller in the menu's note (cvdiag.c)
     target_compile_definitions(${TARGET} PRIVATE PICO_PANIC_FUNCTION=cvd_panic)
+endfunction()
+
+# cvframes_serve2(nes), after cvframes_use: core 1's bus loop is cvfserve.S,
+# the games' loop (cvplay/cvserve.S, CVSERVE.md) for the frame lists: nothing
+# is made of one sample of the pins, and a select-like address no longer
+# stops the serving. Without it the loop is cvframes.c's own, as before.
+function(cvframes_serve2 TARGET)
+    target_sources(${TARGET} PRIVATE ${CVSDK_DIR}/cvfserve.S)
+    target_compile_definitions(${TARGET} PRIVATE CVF_SERVE2)
+endfunction()
+
+# cvframes_controller2(game), after cvframes_serve2: controller 2 as well.
+# The kernel reads port $FF as it reads $FC and reports it at $FF80-$FFAF
+# (179 Z80 cycles more at each frame's start, gbkernel.asm's header); the
+# bus loop takes $FF80-$FFBF as selects too (cvfserve.S, CVF_CTRL2); and
+# cvf_input2() returns it. main()'s #include "gbkernel.h" is that kernel.
+function(cvframes_controller2 TARGET)
+    get_target_property(src ${TARGET} SOURCES)
+    if (NOT src MATCHES "cvfserve\\.S")
+        message(FATAL_ERROR "cvframes_controller2(${TARGET}): after cvframes_serve2(${TARGET}) (or use parrotcart_frames(${TARGET} CONTROLLER2))")
+    endif()
+    set(GEN ${CMAKE_CURRENT_BINARY_DIR}/cvframes)
+    target_sources(${TARGET} PRIVATE ${GEN}/controller2/gbkernel.h)
+    target_include_directories(${TARGET} BEFORE PRIVATE ${GEN}/controller2)
+    target_compile_definitions(${TARGET} PRIVATE CVF_CTRL2)
 endfunction()
 
 function(cvpsram_use TARGET)

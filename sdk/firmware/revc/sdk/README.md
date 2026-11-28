@@ -12,7 +12,8 @@ example to copy.
 | `cvkernel.c/.h` | The console side for a plugin whose ROM is PSG Synth's kernel (`../midihello/midihello.asm`). Core 1 supplies the ROM to the console. This part also has the sound mailbox (`cvk_sound`), VDP write lists (`cvk_list`), the kernel's reports (`cvk_report`) and the power check. On RESET, `cvk_task` gives the console `handoff.asm` during the BIOS's header read, waits for the console to park, writes the return block and reboots into the menu. It's `midihello.c`'s chained build, as a library. |
 | `cvscreen.c/.h` | The screen. You draw into a 256x192 canvas (`../midihello/vdp.h`), and the changes go to the console one list at a time, using the kernel's HELLO / ACK protocol. It's portable. |
 | `cvsd.c/.h` | The microSD card on SPI0, driven the same way the menu drives it. `cvsd_open_launched()` mounts the card and opens the launch block's file by its first cluster, with no path lookup. If you call `cvsd_resume()` instead of `cvsd_init()`, the plugin keeps using the card as the menu left it, already started (the card responds to CMD58 the way a started card does). That skips starting the card, which takes 0.1 to 1 s. `../cvplay` does this. If it returns false, start the card with `cvsd_init()`. The file system is `../sdplayer/fsro.h` (FAT16, FAT32 and exFAT, with MBR or GPT). |
-| `cvframes.c/.h` | The console side for a plugin that makes whole pictures on the cart, like the NES and Game Boy plugins. It uses the Game Boy kernel (`coleco/gbcv/kernel/gbkernel.asm`), which runs one command list each TV frame. Core 1 presents it to the console as a MegaCart and gives the console the newest list at the start of each frame (`cvf_publish`). The plugin gets the controller as the kernel read it (`cvf_input`) and the count of TV frames started (`cvf_frames`). The power check and RESET work as in `cvkernel.c`. It's the menu's Game Boy mode, as a library. |
+| `cvframes.c/.h` | The console side for a plugin that makes whole pictures on the cart, like the NES and Game Boy plugins. It uses the Game Boy kernel (`coleco/gbcv/kernel/gbkernel.asm`), which runs one command list each TV frame. Core 1 presents it to the console as a MegaCart and gives the console the newest list at the start of each frame (`cvf_publish`). The plugin gets the controller as the kernel read it (`cvf_input`, and controller 2 with `cvf_input2` when built with `cvframes_controller2()`) and the count of TV frames started (`cvf_frames`). The power check and RESET work as in `cvkernel.c`. It's the menu's Game Boy mode, as a library. |
+| `cvhome.h` | Back to the menu from the controllers. `cvk_task()` and `cvf_task()` go back when both fire buttons and `*` on controller 1, or Select and Start on a USB pad (`cvpad_held()`), are held for 2 seconds: they write RST 0 over the kernel's NMI vector at `$8021`, so the next vertical blank restarts the BIOS, which core 1 takes as RESET. If no NMI comes in 300 ms, the whole kernel but its `55 AA` becomes RST 0. `cvk_home(false)` / `cvf_home(false)` turns it off. The Mac models (`test/host`) use the same header. |
 | `cvpsram.c/.h` | The cart's 8 MB PSRAM, set up the same way as in the menu's Game Boy mode. It runs QPI at clk_sys / 2, mapped through the XIP cache (`CVPSRAM_CACHED`), with an uncached alias for filling it. |
 | `cvpad.c/.h` | USB game pads. The USB port becomes a host (TinyUSB, through a powered hub), and up to two pads are read as `gamepad_t` (`gamepad.h`, with buttons named by where they are and sticks from -2048 to 2047). It supports the Switch Pro Controller and pads that act like one (`swpro.c`, which starts them up), and plain HID pads (`hidpad.c`, which reads their report descriptor). `cvpad_dirs()` gives the d-pad or the left stick as directions. The TinyUSB configuration is `cvpad_tusb/tusb_config.h`. If you include `cvpad_tinyusb.cmake` before `pico_sdk_import.cmake`, as the NES plugin does, the USB host is `tinyusb/` (TinyUSB 0.21 and later fixes, listed in `tinyusb/VENDORED.md`). The pads' task then runs every millisecond from a timer interrupt and never waits, and `cvpad_get()` latches a button tapped between two calls. Without it, the host is the pico-sdk's TinyUSB 0.18, run from the plugin's loop by `cvpad_task()`. That version sleeps for 450 ms or more whenever a device is plugged in, and it can panic on a late buffer (as NES 0.4.2 did on the console). `cvpad_info()` and `cvpad_set_log()` give what `../padtest/plugin` (PADTEST.CVP) shows on the TV, and `cvpad_task_max_us()` gives the task's longest run so far. The drivers came from `../padtest`, which tests them (`padtest/test/run.sh`). |
 | `cvusb.c/.h` | The USB port, with each feature as a switch. `cvcart_features(target PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT)` links only the features you turn on, configures TinyUSB with only those classes (`cvusb_tusb/tusb_config.h`) and sets the `.CVP`'s USES. It covers pads (`cvpad.c`, built with `CVUSB`), keyboards and mice in boot protocol (`cvusb_keys.c`, from the SCUMM plugin's `usbinput.c`), a USB MIDI device with the cart as host (`cvusb_midih.c`, PSG Synth's `midi_host.c` on TinyUSB 0.21), the cart as a MIDI device on a computer (`cvusb_midid.c`, the SCUMM plugin's `usbmidi_dev.c`), and MIDI packets in both directions (`cvusb_midi.c`, from PSG Synth's `usbmidi.c`). With host features and MIDI_OUT together, the port tries the computer first and becomes a host if no computer connects, as the SCUMM plugin does. The calls are `cvusb_start()`, `cvusb_task()` and the getters. See "USB features" below. |
@@ -20,8 +21,10 @@ example to copy.
 | `cvedit.c/.h` | A plain text editor to embed: word wrap, keys from `cvusb.h`, and files on the card (open, and a save that survives a power cut). The host gives it a buffer and a region of the canvas, feeds it keys, and gets an event for the keys it doesn't use (keypad 4, Ctrl+R). The Text Editor plugin (`../textedit`) is a thin wrapper around it. `cvedit_use()` links it. It's portable. |
 | `cvinput.h` | Player 1 as a single input. It combines the console's controller (from either kernel's reports) with USB pad 1 when PADS is on, mapped the way the menu maps a pad. It's header-only. |
 | `cvheap.c/.h` | A heap for a plugin that needs `new` and `malloc`, such as an emulator core. `_sbrk` stops below the launch block, so `malloc` returns NULL there instead of overwriting it. `cvcart_plugin(... HEAP)` links it. Call `cvheap_reserve()` before the first `malloc` to take the whole heap from `_sbrk` at once. Otherwise newlib's `malloc` takes it 4 KB at a time and can't use it all the way to the end. `cvheap_largest()` gives the largest block still free (the NES plugin shows it in its note). |
+| `cvscale.c/.h` | Scales a picture's pens by 3/4 both ways, for example an arcade game's 224 or 256 lines to the TMS9918's 192. The width and height must be multiples of 4. Of each 4 lines, and then each 4 columns, the 1st and 4th are kept and the 2nd and 3rd become one, so a stroke one pixel wide stays and an edge stays where it was. Pens go in and pens come out (any 8-bit values), and a piece of a picture comes out the way the whole picture would have it there. `cvscale_pick()` and `cvscale_mid()` are the rules, inline, for a plugin with its own loop (Q*bert's). It's portable. `test/cvscale_test.c` checks the rules: `cc -O2 -I. -o $TMPDIR/cvscale_test test/cvscale_test.c cvscale.c` in `sdk/`. |
 | `mkpins.py` | Makes `pins.h` (the address and data pin order) from `hw3/pins.py`, for `cvframes.c`. It's the same table the menu uses. |
 | `cvplugin.cmake` | The CMake functions `cvkernel_use()` or `cvframes_use()`, `cvcart_features()` (or by hand, `cvsd_use()`, `cvpsram_use()` and `cvpad_use()`), `cvfont_use()` and `cvedit_use()`, and `cvcart_plugin()`, which makes the no_flash binary, packages it and writes the `.CVP`. |
+| `cvfserve.S` | The two-sample bus loop. With `cvframes_serve2(target)` after `cvframes_use()`, core 1 serves the frame lists with the games' loop (`cvplay/cvserve.S`, `cvplay/CVSERVE.md`). It never acts on one sample of the pins, and an address that looks like a select doesn't stop the serving. `test/cvframes.sh NEW.elf [OLD.elf]` runs either loop against the kernel's bus cycles. Use it in a new frame plugin: on the console (2026-11-18) it cured The Empire Strikes Back's glitches, and every frame plugin here is built with it. The old loop in `cvframes.c` is still the default, so a plugin that doesn't ask for this one builds as before. |
 | `cvreadme.py` | Converts a plugin's `README.md` into what the cart shows, plain ASCII at 30 columns (`docs/plugins.md`, "The README"). `cvcart_plugin(... README README.md)` runs it through `mkcvp.py --readme`. Run by itself, it prints the text. `test/test_cvreadme.py` checks each rule. |
 | `reserve.ld` | Added to a plugin's link to make sure its `.bss` stops below the launch block, because crt0 zeroes `.bss` before `main`. |
 
@@ -89,6 +92,12 @@ A plugin needs to follow these rules:
   (`cvsd_open_launched`) instead of by its path.
 - Leave a note (`cvk_note("Saved")`) for the menu's bottom line when the
   plugin goes back. It can be up to 32 characters.
+- `cvk_on_exit(fn)` runs fn once on the way back to the menu (RESET, the
+  controllers' way back, the console off while the cart has power), with
+  core 1 stopped and the console parked. It's for the last save, of what
+  changed since the plugin last saved. It has `CVK_EXIT_MS` (3 seconds):
+  the watchdog then reboots into the menu, so the menu always comes back.
+  It doesn't run when the power goes, so save as you go too.
 
 ## USB features: `cvusb`
 
@@ -173,6 +182,28 @@ descriptors, and `cvinput.h`.
 and each TV frame, the plugin publishes one list for the next frame. The
 list format and its costs are in the header of `gbkernel.asm`.
 
+In `CMakeLists.txt`, a new frame plugin should ask for the two-sample bus
+loop:
+
+```cmake
+cvframes_use(myplugin)
+cvframes_serve2(myplugin)    # core 1's bus loop is cvfserve.S
+```
+
+`cvframes_serve2()` is recommended. Without it, core 1 runs `cvframes.c`'s
+older loop, which acts on one sample of the pins and can hand the console a
+wrong byte or take a stray address for RESET. The plugin's code is the same
+either way. `cvf_bus_counts()` says what the new loop refused, for the note.
+The loop is timed for the SDK's 150 MHz clock.
+
+For a plugin that reads the console's controller 2 (a twin-stick game, say),
+add `cvframes_controller2(myplugin)` after `cvframes_serve2()`. The kernel is
+then built with `CONTROLLER2`: it reads controller 2 too and reports it at
+`$FF80`-`$FFAF`, which costs 179 Z80 cycles at each frame's start (660, not
+480), and `cvf_input2()` gives it. It needs the two-sample loop.
+
+Then in `main()`:
+
 ```c
 #include "cvframes.h"
 #include "gbkernel.h"        // generated by cvframes_use
@@ -201,7 +232,9 @@ for (;;) {
 - `cvf_on_exit(fn)` runs fn once on the way back to the menu (on RESET,
   or when the console is switched off), with the console parked. It's a
   good time to write a save, as the Game Boy plugin does with its `.sav`.
-  The function can also leave a note.
+  The function can also leave a note. It has `CVF_EXIT_MS` (3 seconds)
+  before the watchdog reboots into the menu; each feed of the watchdog
+  gives it that again.
 
 `../gbcv/plugin` is the second example. It's the menu's Game Boy mode as
 a plugin, with saves on the card and USB pads. Its Mac test runs `gb.c`

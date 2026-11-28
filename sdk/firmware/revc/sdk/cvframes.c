@@ -4,6 +4,7 @@
 // back to the menu are cvkernel.c's.
 #include "cvframes.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "pico/multicore.h"
@@ -30,15 +31,45 @@ static uint8_t fixed_ram[BANK] __attribute__((aligned(4)));     // the kernel
 static uint8_t handoff_ram[BANK] __attribute__((aligned(4)));   // handoff.asm, RST 0 past it, in both halves
 static uint8_t list_ram[2][BANK] __attribute__((aligned(4)));   // the lists, permuted
 
+#if defined(CVF_CTRL2) && !defined(CVF_SERVE2)
+#error "cvframes_controller2() needs cvframes_serve2(): controller 2 is cvfserve.S's"
+#endif
+
+#ifdef CVF_SERVE2
+// cvfserve.S's loop (cvplugin.cmake: cvframes_serve2()) and what it shares
+// with core 0, at the offsets it has for them. rep is the controllers'
+// reports by (address - $FF80) >> 4: controller 2's joystick, fires and
+// keypad (cvframes_controller2()), a spare, then controller 1's.
+typedef struct {
+    const uint8_t *volatile ready, *volatile taken;
+    volatile uint32_t frames;
+    volatile uint8_t rep[8];
+    const uint8_t *fixed;
+    uint32_t t_serve;
+    volatile uint32_t unsel, early, unhdr;
+} cvf_serve_t;
+_Static_assert(offsetof(cvf_serve_t, taken) == 4 && offsetof(cvf_serve_t, frames) == 8 && offsetof(cvf_serve_t, rep) == 12 &&
+               offsetof(cvf_serve_t, fixed) == 20 && offsetof(cvf_serve_t, t_serve) == 24 && offsetof(cvf_serve_t, unsel) == 28 &&
+               offsetof(cvf_serve_t, early) == 32 && offsetof(cvf_serve_t, unhdr) == 36, "cvfserve.S's offsets");
+static cvf_serve_t sv = {.rep = {0x0F, 0x03, 0x0F, 0, 0x0F, 0x03, 0x0F, 0}};    // nothing pressed
+void cvf_serve2(cvf_serve_t *s);            // returns at RESET
+#define f_ready  sv.ready
+#define f_taken  sv.taken
+#define f_rep    (sv.rep + 4)               // controller 1's
+#define f_frames sv.frames
+static volatile bool to_menu, parked;
+#else
 static const uint8_t *volatile f_ready, *volatile f_taken;
 static volatile uint8_t f_rep[3] = {0x0F, 0x03, 0x0F};
 static volatile uint32_t f_frames;
 static volatile bool to_menu, parked;
 static uint32_t t_serve;
+#endif
 static ht_unperm_t ht_u;
 
 // ---- core 1 ---------------------------------------------------------------------
 
+#ifndef CVF_SERVE2
 // the settled pins of a select, or 0 if it settles on something else
 static inline __attribute__((always_inline)) uint32_t settle_select(uint32_t in) {
     uint32_t held = 0;
@@ -99,6 +130,8 @@ static bool __scratch_x("serve") __attribute__((noinline)) on_header(uint32_t in
     return timer_hw->timerawl - t_serve > BOOT_US;
 }
 
+#endif
+
 // after RESET: handoff.asm in both halves, each settled read traced
 // (cvkernel.c's serve_traced, for a bank-indexed image), until the console
 // parks (core 0 then reboots into the menu)
@@ -127,6 +160,17 @@ static void __attribute__((noinline, noreturn)) __not_in_flash_func(serve_handof
     }
 }
 
+#ifdef CVF_SERVE2
+static void __attribute__((noreturn, noinline)) __not_in_flash_func(serve)(void) {
+    save_and_disable_interrupts();
+    sv.fixed = fixed_ram;
+    sv.t_serve = timer_hw->timerawl;
+    cvf_serve2(&sv);
+    // RESET: the handoff, from the next sample on (both headers are 55 AA)
+    to_menu = true;
+    serve_handoff();
+}
+#else
 static void __scratch_x("serve") __attribute__((noreturn, noinline)) serve(void) {
     save_and_disable_interrupts();
     t_serve = timer_hw->timerawl;
@@ -142,6 +186,7 @@ static void __scratch_x("serve") __attribute__((noreturn, noinline)) serve(void)
     to_menu = true;
     serve_handoff();
 }
+#endif
 
 // ---- core 0 -----------------------------------------------------------------------
 
@@ -153,7 +198,25 @@ void cvf_input(uint8_t *joy, uint8_t *fire, uint8_t *key) {
     *key = f_rep[2];
 }
 
+#ifdef CVF_CTRL2
+void cvf_input2(uint8_t *joy, uint8_t *fire, uint8_t *key) {
+    *joy = sv.rep[0];
+    *fire = sv.rep[1];
+    *key = sv.rep[2];
+}
+#endif
+
 bool cvf_waiting(void) { return f_ready != 0; }
+
+void cvf_bus_counts(uint32_t *unsel, uint32_t *early, uint32_t *unhdr) {
+#ifdef CVF_SERVE2
+    *unsel = sv.unsel;
+    *early = sv.early;
+    *unhdr = sv.unhdr;
+#else
+    *unsel = *early = *unhdr = 0;
+#endif
+}
 
 bool cvf_publish(const uint8_t *list, size_t n) {
     if (f_ready || n > BANK) return false;
@@ -205,7 +268,11 @@ static inline void watch(uint32_t in, uint32_t t) {
 
 // the menu is the flash's boot image (a watchdog reboot is a normal boot);
 // the outputs go off first, so the parked console reads $00 until it's served
+// The plugin's exit function runs then, with the watchdog set to
+// CVF_EXIT_MS, so the reboot comes whatever it does (handoff.asm waits for
+// a title as long as it takes).
 static void (*on_exit)(void);
+static volatile bool leaving;               // the exit function runs: cvf_task() does nothing
 void cvf_on_exit(void (*fn)(void)) { on_exit = fn; }
 
 static void __attribute__((noreturn)) to_menu_now(uint32_t why) {
@@ -214,7 +281,11 @@ static void __attribute__((noreturn)) to_menu_now(uint32_t why) {
     sio_hw->gpio_oe_clr = PD_MASK;
     void (*fn)(void) = on_exit;
     on_exit = NULL;                         // once, whatever it does
-    if (fn && why != 4) fn();               // (4: a fault: nothing more)
+    if (fn && why != 4 && !leaving) {       // (4: a fault: nothing more)
+        leaving = true;
+        watchdog_enable(CVF_EXIT_MS, true); // its time: then a normal boot, into the menu
+        fn();
+    }
     cvl_t *b = CVL_BLOCK;
     if (cvl_ok(b)) cvl_return(b, note[0] ? note : NULL);
     watchdog_reboot(0, 0, 1);
@@ -255,6 +326,7 @@ static uint32_t t_menu;
 static bool titled;
 
 void cvf_task(uint32_t t) {
+    if (leaving) return;                    // (the exit function calls it)
     watch(sio_hw->gpio_in, t);
     if (to_menu && !t_menu) {
         t_menu = t | 1;
