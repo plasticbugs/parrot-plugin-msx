@@ -254,10 +254,10 @@ static void update_note(uint32_t now) {
     snprintf(note, sizeof note, "MSX stuck: pc %04X", cpu_pc());
     cvf_note(note);
     cvf_note_now();             // (the return block has this one, should the watchdog reboot)
-    // the bus loop's counts since the start (cvframes.h): p, reads that
-    // looked like a select for two samples and weren't, each one a byte the
-    // loop before 0.1.3 could have handed the console wrong; s, selects
-    // taken as their read ended; h, reads that looked like RESET and weren't
+    // the bus loop's counts since the start (cvframes.h): p, addresses that
+    // looked like a select for two samples and weren't; s, selects taken as
+    // their read ended; h, addresses that looked like the header ($8000)
+    // and weren't
     uint32_t p, sel, h;
     cvf_bus_counts(&p, &sel, &h);
     char s[80];                 // (the note keeps the first 32 characters)

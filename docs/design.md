@@ -180,12 +180,25 @@ differs, in this order:
 4. The pattern table, the colour table and the sprite patterns.
 5. The rest of VRAM, a little each frame, from where the last frame left
    off.
+6. With the room left in the first half of the frame, up to 512 bytes of
+   what the console should already have, sent again from where the last
+   frame's slice ended. One register is sent again each frame too, in
+   turn. All 16K go round in about half a second.
 
 `src/mirror.c` tracks VRAM in 64-byte blocks. A block is marked when the
 MSX writes to it, and cleared once the console has the same bytes. A run
 carries up to 4 unchanged bytes (3 after the blank) to save starting a
 new run, which costs 106 cycles. A run that doesn't fit in the blank
 goes on in the second part.
+
+Step 6 is there because the console can't be asked what its VRAM holds.
+If it reads a byte of a list wrong off the cart's bus, the mirror still
+thinks the console has the right one, and before 0.1.3 that byte stayed
+wrong until the game wrote it again. On screen that is a tile with a
+stray line or block in it, and in R-Type it could stay for most of a
+minute. Sending everything again in turn puts such a byte right within
+about a second.
+`test/stats` shows it with `STATS_HIT` (see below).
 
 Two rules keep a half-copied picture off the screen.
 
@@ -224,6 +237,14 @@ out of 3,600, that ended with VRAM still to send. Nearly all of them
 come at scene changes, when a game rewrites its tables with the screen
 on. In normal play a game needs far less than a list can carry. The
 most left over after any frame was 259 bytes, in Eggerland Mystery.
+
+With `STATS_HIT=0.0001`, one byte in 10,000 of what the lists write
+reaches the console's VRAM as $FF. The summary then gives the most
+frames any wrong byte lasted. In five minutes of R-Type that was 2,464
+frames (41 seconds) with 0.1.2's mirror, and 56 frames with 0.1.3's.
+In a minute of each of the 26 games it was up to 3,586 frames (nearly
+all of that minute) before, and 53 after. `test/carts/run.sh` checks it on
+its video cart.
 
 `tools/mame-replay.sh` plays the lists that the console model received
 to the SDK's real kernel in headless MAME. I did that for 30 seconds
@@ -304,15 +325,34 @@ frames come from the frame kernel's interrupt, so the MSX runs at the
 console's 59.92 Hz. The main loop builds a frame's list only when a new
 console frame has started (`cvf_frames()`), then offers it until the
 kernel takes it. The note after RESET shows the frames run each second,
-how many console frames went by without a new MSX frame (late), and the
-longest time one MSX frame took on the cart, like `MSX 60/s 0 late
-4.2ms`. Anything near 16.7 ms is too slow.
+how many console frames went by without a new MSX frame (L, late), and
+the longest time one MSX frame took on the cart, like `MSX 60/s 0L 4.2ms
+p0 s0 h0`. Anything near 16.7 ms is too slow.
+
+The last three are counts since the game started, from the cart's bus
+loop (`cvf_bus_counts()`). `p` counts addresses that looked like a
+select for two samples and weren't, `s` selects taken as their read
+ended, and `h` addresses that looked like the header ($8000) and
+weren't. They help compare one cart or console with another. In the
+console model they're always 0.
+
+## The bus
+
+Core 1 serves the console with the SDK's two-sample loop (`cvfserve.S`,
+which `parrotcart_frames()` turns on). Up to 0.1.2 the plugin had an
+older copy of the SDK and its first loop, which looked at the pins once
+after each byte it put out. When the console's bus buffer switches, the
+address lines can read wrong for a moment. That loop took some of those
+for a select, stopped to deal with it, and the console read the wrong
+byte. The SDK's `test/cvframes.sh` shows it: with the pins disturbed as
+the console's captures show them, the old loop handed the Z80 over 100
+wrong bytes in four frames of R-Type's own lists, and the new one none.
 
 ## Tests on the Mac
 
 | Command | What it checks |
 |---|---|
-| `test/carts/run.sh` | The test carts in `test/carts`, built with sjasmplus. `video`, four `mapper` builds and `input` must give openMSX's picture, pixel for pixel (openMSX runs headless, machine C-BIOS_MSX1). Each mapper build must be guessed right. `timing` must count what openMSX counts, give or take one. `sound`, the Konami SCC mapper build and `input` run in the console model, which checks the SN76489 bytes |
+| `test/carts/run.sh` | The test carts in `test/carts`, built with sjasmplus. `video`, four `mapper` builds and `input` must give openMSX's picture, pixel for pixel (openMSX runs headless, machine C-BIOS_MSX1). Each mapper build must be guessed right. `timing` must count what openMSX counts, give or take one. With bytes reaching the console wrong now and then, `video` must have each put right within 90 frames. `sound`, the Konami SCC mapper build and `input` run in the console model, which checks the SN76489 bytes |
 | `test/games/run.sh DIR` | Each ROM in a folder of your own runs in the console model, with a line of results and a picture for each |
 | `test/stats/build.sh` | Builds `test/stats/stats.c`, which measures the lists (the tables above) and checks the mirror |
 | `test/run.sh` | The kit's checks: the plugin with no file, and with `input.asm` and USB input, in the console model, then the lists replayed on the real kernel in headless MAME (`MAME_ROMPATH` must have `coleco.zip`) |
@@ -326,14 +366,16 @@ your own.
 
 1. Copy `MSX.CVP` to `/PLUGINS`, and a few MSX `.rom` files to `/MSX`, and
    pick one. The C-BIOS logo shows, then the game. After RESET, the
-   menu's note shows the mapper, then `MSX 60/s 0 late ...`.
+   menu's note shows the mapper, then `MSX 60/s 0L ...`.
 2. Play Nemesis 2, R-Type and Knightmare II for a few minutes each, then
-   press RESET. The note should say 60/s, and 0 late or close to it. The
+   press RESET. The note should say 60/s, and 0L or close to it. The
    time at the end (the longest frame) should be well under 16.7 ms. The
    M33 model says about 4.4 ms at worst.
 3. There should be no tearing or flicker beyond what the game has on an
-   MSX. At a scene change the screen may stay black for a few frames,
-   which is expected. Watch for half-drawn screens and wrong colours
+   MSX, and no stray tiles: R-Type's scenery in stage 1 is a good place
+   to look. One that does show up should be gone within a second. At a
+   scene change the screen may stay black for a few frames, which is
+   expected. Watch for half-drawn screens and wrong colours
    after one.
 4. On a real TMS9918A, a fifth sprite on a line drops out. Games that
    cycle their sprites to show them all should flicker as they do on an

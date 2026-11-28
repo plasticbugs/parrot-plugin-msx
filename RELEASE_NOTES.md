@@ -1,4 +1,5 @@
-Changes since 0.1.0:
+Changes since 0.1.2:
 
-- A USB pad, keyboard or mouse already on a powered hub when you start is found, and ones plugged in or pulled out while you play are seen.
-- Hold both fire buttons and * on controller 1 for 2 seconds, or Select and Start on a USB pad, to go back to the menu.
+- Fixed stray garbage tiles. Now and then the console read a byte of a frame's picture wrong off the cart, and that tile stayed wrong until the game drew it again. The cart now serves the console with the same bus loop as the other emulators, which waits for two matching reads of the address before it answers.
+- Anything the console still gets wrong is put right within about a second. Each frame the cart sends a slice of the picture again, along with one of the video chip's settings.
+- The note after RESET has three more counts at the end, like `MSX 60/s 0L 4.2ms p0 s0 h0`. They show how often the bus loop caught a bad read.
