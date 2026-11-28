@@ -5,7 +5,8 @@
 #      (test/stats); the console's picture at set times must be headless
 #      openMSX's (machine C-BIOS_MSX1), pixel for pixel, and the mapper
 #      guess must be right; timing's counts must be openMSX's, give or
-#      take one
+#      take one; and with bytes reaching the console wrong now and then
+#      (STATS_HIT), each must be put right within 90 frames
 #   2. sound, the Konami SCC cart and input run in the console model
 #      (test/host), the plugin as it is; the SN76489 bytes it sends are
 #      checked, and input's pictures (keys, stick, mouse) are kept to look at
@@ -77,6 +78,14 @@ s0=$status; compare timing "$out/timing.rom" "5" >/dev/null 2>&1; status=$s0   #
 if [ -s "$out/timing/om_5.vram" ]; then
     echo "  timing (passes left in a frame: the MSX, openMSX):"
     python3 -I "$c/counts.py" "$out/timing/5/console.vram" "$out/timing/om_5.vram" || fail "timing: not openMSX's"
+fi
+
+# a byte the console reads wrong off the bus (as $FF, 1 in 2,000 of them)
+# must be put right by the mirror's refresh within about a second
+if STATS_HIT=0.0005 STATS_HIT_MAX=90 "$out/stats" "$out/video.rom" 1800 >"$out/video-hit.txt"; then
+    echo "  video, bytes arriving wrong: $(grep -o 'a wrong byte lasted [0-9]* frames at most' "$out/video-hit.txt")"
+else
+    fail "video, bytes arriving wrong: one lasted too long ($out/video-hit.txt)"
 fi
 
 echo "2. in the console model"

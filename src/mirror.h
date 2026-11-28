@@ -15,6 +15,11 @@
 //   3  the pattern and colour tables and the sprite patterns the
 //      registers point at, during the picture
 //   4  everything else in VRAM, a little each frame
+//   5  with what room is left, a slice of what the console should already
+//      hold, and one register, sent again: a byte the console read wrong
+//      off the cart's bus (so put in its VRAM wrong) is put right within
+//      about half a second, where before it stayed until the game itself
+//      wrote that byte again
 //
 // A table base register (R2-R6) that moves waits until the table where it
 // points has arrived, a few frames at most. And when a game has had its
@@ -30,6 +35,7 @@
 
 #define MIRROR_LIST_MAX 4096    // bytes; a list never comes near it
 #define HOLD_FRAMES     20      // the longest the console's screen stays off to catch up
+#define REFRESH_BYTES   512     // VRAM sent again a frame at most: all 16K in 32 frames
 
 typedef struct {
     uint8_t vram[0x4000];       // the console's VRAM once the lists so far have run
@@ -39,8 +45,11 @@ typedef struct {
     bool was_off;               // the MSX's screen was off and the console hasn't caught up since
     uint8_t held;               // frames the console's screen has been kept off for that
     uint8_t reg_wait[8];        // frames a base register has waited for its table
+    uint16_t refresh;           // where the next slice sent again starts
+    uint8_t refresh_reg;        // the register sent again next
     // for the note and the tests
-    uint32_t bytes;             // VRAM bytes in the last list
+    uint32_t bytes;             // VRAM bytes in the last list (not counting those sent again)
+    uint32_t resent;            // VRAM bytes it sent again
     uint32_t cost;              // its cost in Z80 cycles
     uint32_t backlog;           // bytes that still differ after it
     uint32_t max_cost, max_backlog;

@@ -9,6 +9,12 @@
 // test/carts/omsx-dump.tcl's OMSX_KEYS) presses those keyboard matrix bits
 // instead of the SPACE and fire now and then.
 //
+// STATS_HIT=P: each VRAM byte a list writes reaches the console as $FF
+// instead, with odds P (as when the console reads a byte off the cart's
+// bus wrong); the summary then says how long the console's VRAM stayed
+// unlike what the mirror holds it has, and the most frames one wrong byte
+// lasted; STATS_HIT_MAX=N fails a run where one lasted more than N.
+//
 // Prints a line per second of frames and a summary: VRAM bytes a list,
 // the list's cost against its limit, the backlog (bytes the console is
 // still missing) and how long it lasted, and whether the console's VRAM
@@ -36,6 +42,17 @@ static sound_t snd;
 static uint8_t list[MIRROR_LIST_MAX];
 uint32_t sim_sum;
 
+static double hit;               // STATS_HIT
+static uint32_t hits, rnd = 12345;
+
+static uint8_t arrive(uint8_t v) {
+    if (hit <= 0) return v;
+    rnd = rnd * 1103515245u + 12345u;
+    if ((rnd >> 8) * (1.0 / 16777216.0) >= hit || v == 0xFF) return v;
+    hits++;
+    return 0xFF;
+}
+
 // a list as the kernel runs it: false if it's malformed
 static int play(const uint8_t *b, size_t n, int *psg_bytes) {
     size_t i = 0;
@@ -49,7 +66,7 @@ static int play(const uint8_t *b, size_t n, int *psg_bytes) {
         if (op == 1) {
             const uint16_t a = (uint16_t)(b[i] | (b[i + 1] & 0x3F) << 8);
             const uint8_t k = b[i + 2];
-            for (int j = 0; j < k; j++) con_vram[(a + j) & 0x3FFF] = b[i + 3 + j];
+            for (int j = 0; j < k; j++) con_vram[(a + j) & 0x3FFF] = arrive(b[i + 3 + j]);
             i += 3u + k;
         } else if (op == 2) {
             *psg_bytes += b[i];
@@ -141,8 +158,15 @@ int main(int argc, char **argv) {
     memcpy(con_vram, mirror.vram, sizeof con_vram);
     memcpy(con_reg, mirror.reg, sizeof con_reg);
 
-    uint64_t bytes = 0, psg = 0;
+#ifndef M33
+    if (getenv("STATS_HIT")) hit = atof(getenv("STATS_HIT"));
+    const int hit_max = getenv("STATS_HIT_MAX") ? atoi(getenv("STATS_HIT_MAX")) : -1;
+#endif
+    uint64_t bytes = 0, psg = 0, resent = 0;
     uint32_t behind = 0, run = 0, longest = 0, held = 0, bad = 0, mismatch = 0, full = 0;
+    static int32_t wrong_since[0x4000];     // the frame each byte the console has wrong went wrong, or -1
+    memset(wrong_since, 0xFF, sizeof wrong_since);
+    uint32_t wrong_frames = 0, wrong_oldest = 0;
     for (int fr = 0; fr < frames; fr++) {
         press(fr);
 #ifdef M33
@@ -159,13 +183,27 @@ int main(int argc, char **argv) {
         if (!play(list, n, &pb)) bad++;
         psg += (uint64_t)pb;
         bytes += mirror.bytes;
+        resent += mirror.resent;
+        if (hit > 0) {                  // the console's VRAM against what the mirror holds it has
+            bool any = false;
+            for (int a = 0; a < 0x4000; a++) {
+                if (con_vram[a] != mirror.vram[a]) {
+                    any = true;
+                    if (wrong_since[a] < 0) wrong_since[a] = fr;
+                    if ((uint32_t)(fr - wrong_since[a] + 1) > wrong_oldest) wrong_oldest = (uint32_t)(fr - wrong_since[a] + 1);
+                } else {
+                    wrong_since[a] = -1;
+                }
+            }
+            wrong_frames += any;
+        }
         if (mirror.cost > 55736 - 200) full++;
         if (mirror.backlog) {
             behind++;
             if (++run > longest) longest = run;
         } else {
             run = 0;
-            if (memcmp(con_vram, msx.vdp.vram, sizeof con_vram)) mismatch++;
+            if (hit <= 0 && memcmp(con_vram, msx.vdp.vram, sizeof con_vram)) mismatch++;
         }
         if (!(con_reg[1] & 0x40) && (msx.vdp.reg[1] & 0x40)) held++;
 #ifndef M33
@@ -184,6 +222,18 @@ int main(int argc, char **argv) {
            "  bad lists %u; caught-up frames with the console's VRAM not the MSX's: %u\n",
            frames, (double)bytes / frames, full, mirror.max_cost, (unsigned long long)psg, behind, 100.0 * behind / frames,
            longest, mirror.max_backlog, held, bad, mismatch);
+    printf("  %.0f VRAM bytes a list sent again\n", (double)resent / frames);
+    if (hit > 0) {
+        uint32_t left = 0;
+        for (int i = 0; i < 0x4000; i++) left += con_vram[i] != mirror.vram[i];
+        printf("  STATS_HIT %g: %u bytes arrived wrong; the console's VRAM wasn't what the mirror holds in %u frames;\n"
+               "  a wrong byte lasted %u frames at most; %u bytes still wrong at the end\n", hit, hits, wrong_frames,
+               wrong_oldest, left);
+        if (hit_max >= 0 && wrong_oldest > (uint32_t)hit_max) {
+            printf("  FAIL: a wrong byte lasted more than %d frames (STATS_HIT_MAX)\n", hit_max);
+            return 1;
+        }
+    }
     if (argc > 4) {
         char path[512];
         snprintf(path, sizeof path, "%s/console.vram", argv[4]);

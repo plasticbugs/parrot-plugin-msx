@@ -20,6 +20,7 @@
 #define END_T       52
 #define CATCH_UP    1400                // bytes a list surely carries: less than that to go needs no hold
 #define REG_WAIT    4                   // frames a base register waits for its table at most
+#define REFRESH_T   (FRAME_T / 2)       // what is sent again stops the list here (a heavy frame's list stays as it was)
 
 typedef struct {
     uint8_t *b;
@@ -47,16 +48,18 @@ static void l_end_vblank(list_t *l) {
     l->vblank = false;
 }
 
-// how many bytes a run can carry now (0: none)
-static int room(const list_t *l) {
+// how many bytes a run can carry now, the whole list ending by limit (0: none)
+static int room_to(const list_t *l, int32_t limit) {
     int32_t left;
     if (l->vblank) {
         left = BLANK_LIMIT - (int32_t)l->t - RUN_T - END_VB_T;
         return left < VB_BYTE_T ? 0 : left / VB_BYTE_T;
     }
-    left = LIST_LIMIT - (int32_t)l->t - RUN_T - END_T;
+    left = limit - (int32_t)l->t - RUN_T - END_T;
     return left < ACT_BYTE_T ? 0 : left / ACT_BYTE_T;
 }
+
+static int room(const list_t *l) { return room_to(l, LIST_LIMIT); }
 
 static void l_run(list_t *l, mirror_t *m, const uint8_t *src, uint32_t a, uint32_t n) {
     l->b[l->n++] = 1;
@@ -68,6 +71,17 @@ static void l_run(list_t *l, mirror_t *m, const uint8_t *src, uint32_t a, uint32
     l->n += n;
     l->t += RUN_T + n * (l->vblank ? VB_BYTE_T : ACT_BYTE_T);
     l->bytes += n;
+}
+
+// a run of what the console should hold already, sent again (mirror.h, 5)
+static void l_resend(list_t *l, const mirror_t *m, uint32_t a, uint32_t n) {
+    l->b[l->n++] = 1;
+    l->b[l->n++] = (uint8_t)a;
+    l->b[l->n++] = (uint8_t)((a >> 8 & 0x3F) | 0x40);
+    l->b[l->n++] = (uint8_t)n;
+    memcpy(l->b + l->n, m->vram + a, n);
+    l->n += n;
+    l->t += RUN_T + n * (l->vblank ? VB_BYTE_T : ACT_BYTE_T);
 }
 
 // The bytes in [a0, a1) that differ, as runs, while the list has time;
@@ -198,6 +212,7 @@ size_t mirror_frame(mirror_t *m, tms_t *t, const uint8_t *psg, int npsg, uint8_t
             m->reg_wait[k] = 0;
         }
     }
+    uint8_t sent = 0;
     for (int k = 0; k < 8; k++) {
         if (want[k] == m->reg[k]) continue;
         l.b[l.n++] = 3;
@@ -205,6 +220,16 @@ size_t mirror_frame(mirror_t *m, tms_t *t, const uint8_t *psg, int npsg, uint8_t
         l.b[l.n++] = (uint8_t)(0x80 | k);
         l.t += REG_T;
         m->reg[k] = want[k];
+        sent |= (uint8_t)(1 << k);
+    }
+    // and one register again, in turn: one the console read wrong is put right
+    const int rr = m->refresh_reg;
+    m->refresh_reg = (uint8_t)((rr + 1) & 7);
+    if (!(sent >> rr & 1)) {
+        l.b[l.n++] = 3;
+        l.b[l.n++] = m->reg[rr];
+        l.b[l.n++] = (uint8_t)(0x80 | rr);
+        l.t += REG_T;
     }
 
     // VRAM, most visible first: the sprite attributes and the names, then
@@ -226,6 +251,29 @@ size_t mirror_frame(mirror_t *m, tms_t *t, const uint8_t *psg, int npsg, uint8_t
         if (seen[blk >> 3] >> (blk & 7) & 1 || !is_pending(m, blk)) continue;
         ok = send(&l, m, t->vram, blk * 64, blk * 64 + 64);
         if (!ok) m->cursor = blk;
+    }
+
+    // With everything sent and room to spare, a slice of what the console
+    // should hold already, sent again, from where the last slice ended: a
+    // byte it read wrong off the cart's bus lasts about half a second (the
+    // console can't be asked what it has). Only in the first half of the
+    // frame, so a list that was long already stays as long as it was.
+    m->resent = 0;
+    for (uint32_t left = REFRESH_BYTES; ok && left;) {
+        const uint32_t a = m->refresh;
+        uint32_t n = left < 255 ? left : 255;
+        if (n > 0x4000 - a) n = 0x4000 - a;
+        int fit = room_to(&l, REFRESH_T);
+        if (!fit && l.vblank) {
+            l_end_vblank(&l);
+            fit = room_to(&l, REFRESH_T);
+        }
+        if (!fit) break;
+        if (n > (uint32_t)fit) n = (uint32_t)fit;
+        l_resend(&l, m, a, n);
+        m->resent += n;
+        m->refresh = (uint16_t)((a + n) & 0x3FFF);
+        left -= n;
     }
 
     l_end_vblank(&l);
