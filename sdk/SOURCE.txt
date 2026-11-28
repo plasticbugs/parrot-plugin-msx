@@ -37,3 +37,6 @@ also, from elsewhere:
       functions bounded by the watchdog (CVK_EXIT_MS, CVF_EXIT_MS), with
       the task functions doing nothing while one runs. Not in the cart's
       repository yet: put it there before the next tools/update-sdk.sh
+  firmware/revc/sdk/cvframes.c, cvkernel.c
+      core 1 (the bus loop) goes first on the chip's bus, so core 0 and
+      DMA can't make a byte late (kit commit 5749d28)
