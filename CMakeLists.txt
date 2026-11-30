@@ -47,6 +47,6 @@ cvcart_features(msx PADS KEYBOARD MOUSE PSRAM CARD)
 
 # The plugin: the ID is ours for good; the version is the release's tag
 # without its v. The cart shows CART-README.md (the start of README.md).
-cvcart_plugin(msx ID parrotcart.msx NAME "MSX" VERSION 0.1.4 BY "Parrot Cart"
+cvcart_plugin(msx ID parrotcart.msx NAME "MSX" VERSION 0.1.5 BY "Parrot Cart"
               ICON src/icon.txt README CART-README.md FILE MSX.CVP
               HOME /MSX OPENS .rom .mx1 .mx2 FILE_ICON src/file_icon.txt)
