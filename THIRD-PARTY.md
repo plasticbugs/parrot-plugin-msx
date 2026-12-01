@@ -18,6 +18,7 @@ keep their own terms:
 | `vendor/cbios/` | [C-BIOS](https://cbios.sourceforge.net/) 0.29, the sources of its MSX1 main and logo ROMs, unchanged. `tools/cbios.sh` assembles them into the plugin | BSD 2-Clause (`vendor/cbios/cbios.txt`) |
 | `src/romlist.h` | 34 ROMs' SHA-1s and cartridge types, from openMSX's software database (`softwaredb.xml`: Nicolas Beyaert, the blueMSX team, the openMSX team), made by `tools/romlist.py` | facts about the ROMs, credited. openMSX is GPL-2.0 |
 | `sdk/firmware/revc/sdk/tinyusb/` | [TinyUSB](https://github.com/hathach/tinyusb) (Ha Thach and contributors), with the cart's fixes, listed in its `VENDORED.md` | MIT (`sdk/firmware/revc/sdk/tinyusb/LICENSE`) |
+| `sdk/firmware/revc/sdk/xinput.c`, `xinput.h` and the Xbox pads' driver in `cvpad.c` | ported from [OGX-Mini](https://github.com/wiredopposite/OGX-Mini)'s wired host drivers (Copyright (c) 2024 wiredOpposite, (c) 2024 OpenStickCommunity, (c) 2021 Jason Skuby, (c) 2020 Ryan Wendland), in C | MIT (in `xinput.c`) |
 | `sdk/firmware/revc/midihello/tinyusb_fix/hub.c` | TinyUSB 0.18's hub driver with one fix (used only when a plugin builds against the pico-sdk's TinyUSB) | MIT (its header) |
 | `sim/third_party/rtmidi/` | [RtMidi](https://github.com/thestk/rtmidi) 6.1.0 (Gary P. Scavone and contributors), unchanged: the simulator's MIDI ports | MIT-style (`sim/third_party/rtmidi/LICENSE`) |
 | `cmake/pico_sdk_import.cmake` | from the [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) | BSD 3-Clause |

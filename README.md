@@ -55,6 +55,7 @@ The few cartridges with a battery save next to the game, with the same name, so 
 - C-BIOS 0.29 by the C-BIOS team, under a BSD license. Its notice is below. The source is at https://cbios.sourceforge.net/
 - The list of cartridge types for games that can't be told apart is from openMSX's software database, by Nicolas Beyaert, the blueMSX team and the openMSX team. The source is at https://github.com/openMSX/openMSX
 - TinyUSB by Ha Thach, under the MIT license. The source is at https://github.com/hathach/tinyusb
+- OGX-Mini's Xbox pad drivers by wiredOpposite, OpenStickCommunity, Jason Skuby and Ryan Wendland, under the MIT license. The source is at https://github.com/wiredopposite/OGX-Mini
 - The plugin itself is by Parrot Cart. As a whole it's under the GPL-3.0, and it's free. Its full source is linked next to its download.
 
 ## C-BIOS license
