@@ -104,9 +104,10 @@ selects them. There are no expanded slots.
 
 C-BIOS 0.29 is built in. It's assembled from `vendor/cbios` when the
 plugin is built, and the result is checked against C-BIOS's own ROMs by
-SHA-1. If there's a 32K file at `/MSX/MSXBIOS.BIN` on the card, the plugin
-uses that instead, without the logo ROM. That's for a real MSX1 BIOS,
-which the player provides.
+SHA-1. If there's a 32K file at `/BIOS/MSXBIOS.BIN` or `/MSX/MSXBIOS.BIN`
+on the card (looked for in that order), the plugin uses that instead,
+without the logo ROM. That's for a real MSX1 BIOS, which the player
+provides.
 
 The ROM is read from the card into the PSRAM, padded to a power of two
 with 0xFF. It can be up to 4 MB, and a player's BIOS goes in the upper
@@ -392,8 +393,8 @@ your own.
 8. In Hydlide II, save in the game, press RESET and start it again. The
    save should still be there, and `Hydlide II.sav` should be on the
    card beside the ROM.
-9. Put a 32K MSX1 BIOS at `/MSX/MSXBIOS.BIN`. The game should start without
-   the C-BIOS logo.
+9. Put a 32K MSX1 BIOS at `/BIOS/MSXBIOS.BIN`. The game should start without
+   the C-BIOS logo. Then move it to `/MSX/MSXBIOS.BIN` and check again.
 10. A ROM of 1 MB or more (a MegaROM) should load in a few seconds and
     play. This checks the PSRAM and the XIP cache.
 
